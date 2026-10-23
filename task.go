@@ -32,13 +32,15 @@ type Task struct {
 	ID     int
 	Input  string
 	Status Status
-	Result *Result
+	Result *Result // nil means that there is no result
 }
 
 var allowedTransitions = map[Status][]Status{
 	StatusPending:    {StatusProcessing},
 	StatusProcessing: {StatusCompleted, StatusFailed},
 }
+
+// from which status to which we can transit
 
 func (t *Task) transition(to Status) error {
 	for _, a := range allowedTransitions[t.Status] {

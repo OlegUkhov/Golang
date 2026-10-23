@@ -4,8 +4,11 @@ import "fmt"
 
 func main() {
 	store := NewStore(TextAnalyzer{})
+	// create new store with structure that has method Process()
 
 	t1, err := store.Create("Hello Go world")
+	// t1 is pointer to new task, *Task
+
 	if err != nil {
 		fmt.Println("create error:", err)
 		return
@@ -30,6 +33,7 @@ func main() {
 
 	_, err = store.Create("   ")
 	fmt.Println("empty input:", err)
+	//no return here because it is demonstration of errors
 
 	err = store.Process(t1.ID)
 	fmt.Println("process twice:", err)
