@@ -69,14 +69,15 @@ func TestProcess_OK(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if task.Status != StatusCompleted {
-		t.Errorf("status = %v, want completed", task.Status)
+	got, _ := store.Get(task.ID)
+	if got.Status != StatusCompleted {
+		t.Errorf("status = %v, want completed", got.Status)
 	}
-	if task.Result == nil {
+	if got.Result == nil {
 		t.Fatalf("result is nil")
 	}
-	if task.Result.Words != 3 || task.Result.Runes != 14 || task.Result.Lines != 1 {
-		t.Errorf("wrong result: %+v", *task.Result)
+	if got.Result.Words != 3 || got.Result.Runes != 14 || got.Result.Lines != 1 {
+		t.Errorf("wrong result: %+v", *got.Result)
 	}
 }
 
@@ -112,8 +113,9 @@ func TestProcess_Twice(t *testing.T) {
 	if !errors.Is(err, ErrInvalidTransition) {
 		t.Errorf("err = %v, want ErrInvalidTransition", err)
 	}
-	if task.Status != StatusCompleted {
-		t.Errorf("status changed to %v, want completed", task.Status)
+	got, _ := store.Get(task.ID)
+	if got.Status != StatusCompleted {
+		t.Errorf("status changed to %v, want completed", got.Status)
 	}
 }
 
@@ -130,10 +132,11 @@ func TestProcess_Failed(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected error")
 	}
-	if task.Status != StatusFailed {
-		t.Errorf("status = %v, want failed", task.Status)
+	got, _ := store.Get(task.ID)
+	if got.Status != StatusFailed {
+		t.Errorf("status = %v, want failed", got.Status)
 	}
-	if task.Result != nil {
+	if got.Result != nil {
 		t.Errorf("result must be nil after failure")
 	}
 }
@@ -147,10 +150,12 @@ func TestMultipleTasks(t *testing.T) {
 	}
 	store.Process(t1.ID)
 	store.Process(t2.ID)
-	if t1.Result.Words != 2 || t1.Result.Runes != 11 {
-		t.Errorf("task 1 wrong result: %+v", *t1.Result)
+	g1, _ := store.Get(t1.ID)
+	g2, _ := store.Get(t2.ID)
+	if g1.Result.Words != 2 || g1.Result.Runes != 11 {
+		t.Errorf("task 1 wrong result: %+v", *g1.Result)
 	}
-	if t2.Result.Words != 3 || t2.Result.Runes != 5 {
-		t.Errorf("task 2 wrong result: %+v", *t2.Result)
+	if g2.Result.Words != 3 || g2.Result.Runes != 5 {
+		t.Errorf("task 2 wrong result: %+v", *g2.Result)
 	}
 }

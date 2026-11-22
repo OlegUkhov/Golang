@@ -51,13 +51,13 @@ func (p *Pool) process(id int) {
 
 	t.mu.Lock()
 	if err != nil {
+		t.Status = StatusFailed
 		t.mu.Unlock()
-		t.transition(StatusFailed)
 		return
 	}
 	t.Result = &res
+	t.Status = StatusCompleted
 	t.mu.Unlock()
-	t.transition(StatusCompleted)
 }
 
 func (p *Pool) submit(id int) error {
@@ -91,12 +91,10 @@ func (p *Pool) submit(id int) error {
 
 func (p *Pool) Stop() {
 	p.mu.Lock()
-	if p.closed {
-		p.mu.Unlock()
-		return
+	if !p.closed {
+		p.closed = true
+		close(p.queue)
 	}
-	p.closed = true
-	close(p.queue)
 	p.mu.Unlock()
 	p.wg.Wait()
 }

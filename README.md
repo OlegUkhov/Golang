@@ -29,9 +29,10 @@ Task creation and submission
 - Submit sends an existing task for asynchronous processing. The caller returns immediately; it does not wait for processing to finish.
 
 Worker pool
-- The pool is started with Start(workers, queueCap). It launches a fixed number of worker goroutines (at least 2).
+- The pool is started with Start(workers, queueCap). It launches a fixed number of worker goroutines. Start requires at least 2 workers; asking for fewer returns ErrInvalidWorkers.
 - Workers loop over a shared channel-based queue, take a task id, process the task, and stay ready for the next id. They are reused; they do not terminate after a single task.
 - The number of workers is controlled by the workers argument.
+- In the provided main.go the pool is started as Start(3, 10): 3 workers and a queue capacity of 10.
 
 Bounded task queue
 - The queue is a buffered channel of task ids with a clearly defined finite capacity (queueCap).
@@ -72,5 +73,36 @@ go test -race ./...
 gofmt -l .
 go vet ./...
 ```
+
+Concurrency architecture (text)
+
+                 Create -> Store (map of tasks, RWMutex)
+                                  |
+                              Submit(id)
+                                  |
+                                  v
+                          +------------------+
+                          | bounded channel |  (capacity = queueCap)
+                          |   task ids      |
+                          +------------------+
+                                  |
+                +-----------------+----+-----------------+
+                |                      |                  |
+                v                      v                  v
+           Worker 1               Worker 2           Worker 3
+        (range queue)          (range queue)       (range queue)
+                |                      |                  |
+                v                      v                  v
+          process(task)          process(task)      process(task)
+          - transition           - transition        - transition
+            queued->processing     ...                 ...
+          - analyze text         - analyze text      - analyze text
+          - write result         - write result      - write result
+          - transition           - transition        - transition
+            processing->completed  ...                ...
+                |                      |                  |
+                +-----------------+----+------------------+
+                                  v
+                          Tasks updated in Store
 
 Shutdown: Stop() -> closed=true -> close(queue) -> workers finish accepted tasks -> wg.Wait() returns.

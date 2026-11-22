@@ -21,6 +21,9 @@ func TestStart_OK(t *testing.T) {
 
 func TestStart_Invalid(t *testing.T) {
 	store := NewStore(TextAnalyzer{})
+	if err := store.Start(1, 4); !errors.Is(err, ErrInvalidWorkers) {
+		t.Errorf("err = %v, want ErrInvalidWorkers", err)
+	}
 	if err := store.Start(0, 4); !errors.Is(err, ErrInvalidWorkers) {
 		t.Errorf("err = %v, want ErrInvalidWorkers", err)
 	}
@@ -151,6 +154,120 @@ func TestSubmit_AfterStop(t *testing.T) {
 	}
 }
 
+func TestStop_Idempotent(t *testing.T) {
+	store := NewStore(TextAnalyzer{})
+	store.Start(2, 4)
+	task, _ := store.Create("hello world")
+	store.Submit(task.ID)
+	store.Stop()
+	store.Stop()
+	got, _ := store.Get(task.ID)
+	if got.Status != StatusCompleted {
+		t.Errorf("status = %v, want completed", got.Status)
+	}
+}
+
+func TestProcess_FailedPool(t *testing.T) {
+	store := NewStore(failingProcessor{})
+	store.Start(2, 4)
+	task, _ := store.Create("hello")
+	if err := store.Submit(task.ID); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	store.Stop()
+	got, err := store.Get(task.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.Status != StatusFailed {
+		t.Errorf("status = %v, want failed", got.Status)
+	}
+	if got.Result != nil {
+		t.Errorf("result must be nil after failure")
+	}
+}
+
+func TestSubmit_ConcurrentDuplicate(t *testing.T) {
+	store := NewStore(TextAnalyzer{})
+	store.Start(2, 4)
+	defer store.Stop()
+
+	task, _ := store.Create("hello world")
+	var okCount int32
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := store.Submit(task.ID); err == nil {
+				atomic.AddInt32(&okCount, 1)
+			}
+		}()
+	}
+	wg.Wait()
+	if okCount != 1 {
+		t.Errorf("exactly one concurrent submit should succeed, got %d", okCount)
+	}
+	got, _ := store.Get(task.ID)
+	if got.Status == StatusPending {
+		t.Errorf("task must not stay pending after a successful submit")
+	}
+}
+
+func TestSubmitStop_Concurrent(t *testing.T) {
+	store := NewStore(TextAnalyzer{})
+	store.Start(2, 4)
+
+	ids := make([]int, 0, 10)
+	for i := 0; i < 10; i++ {
+		task, _ := store.Create("hello world")
+		ids = append(ids, task.ID)
+	}
+
+	var wg sync.WaitGroup
+	type subResult struct {
+		id  int
+		err error
+	}
+	results := make([]subResult, 0, 10)
+	var mu sync.Mutex
+	for _, id := range ids {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			err := store.Submit(id)
+			mu.Lock()
+			results = append(results, subResult{id, err})
+			mu.Unlock()
+		}(id)
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		store.Stop()
+	}()
+	wg.Wait()
+
+	for _, r := range results {
+		got, err := store.Get(r.id)
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		switch r.err {
+		case nil:
+			if got.Status != StatusCompleted {
+				t.Errorf("id %d submitted ok but status = %v", r.id, got.Status)
+			}
+		case ErrShutdown, ErrQueueFull:
+			if got.Status != StatusPending {
+				t.Errorf("id %d rejected (%v) but status = %v", r.id, r.err, got.Status)
+			}
+		default:
+			t.Errorf("id %d unexpected submit err %v", r.id, r.err)
+		}
+	}
+}
+
 type gateProcessor struct {
 	entered chan struct{}
 	gate    chan struct{}
@@ -167,8 +284,9 @@ func (g gateProcessor) Process(input string) (Result, error) {
 func TestQueueFull(t *testing.T) {
 	gp := gateProcessor{entered: make(chan struct{}, 8), gate: make(chan struct{})}
 	store := NewStore(gp)
-	store.Start(2, 2)
 	defer store.Stop()
+	defer close(gp.gate)
+	store.Start(2, 2)
 
 	ids := make([]int, 0, 6)
 	for i := 0; i < 6; i++ {
@@ -202,8 +320,6 @@ func TestQueueFull(t *testing.T) {
 	if got.Status != StatusPending {
 		t.Errorf("ids[4] status = %v, want pending after rejected submission", got.Status)
 	}
-
-	close(gp.gate)
 }
 
 type concurrentProcessor struct {

@@ -3,12 +3,13 @@ package main
 import "sync"
 
 type Store struct {
-	mu        sync.RWMutex
-	tasks     map[int]*Task
-	nextID    int
-	processor Processor
-	pool      *Pool
-	started   bool
+	mu          sync.RWMutex
+	lifecycleMu sync.Mutex
+	tasks       map[int]*Task
+	nextID      int
+	processor   Processor
+	pool        *Pool
+	started     bool
 }
 
 func NewStore(p Processor) *Store {
@@ -35,7 +36,7 @@ func (s *Store) Create(input string) (*Task, error) {
 	t := &Task{ID: s.nextID, Input: input, Status: StatusPending}
 	s.tasks[t.ID] = t
 	s.mu.Unlock()
-	return t, nil
+	return t.snapshot(), nil
 }
 
 func (s *Store) Get(id int) (*Task, error) {
@@ -64,23 +65,25 @@ func (s *Store) Process(id int) error {
 
 	t.mu.Lock()
 	if err != nil {
+		t.Status = StatusFailed
 		t.mu.Unlock()
-		t.transition(StatusFailed)
 		return err
 	}
 	t.Result = &res
+	t.Status = StatusCompleted
 	t.mu.Unlock()
-	t.transition(StatusCompleted)
 	return nil
 }
 
 func (s *Store) Start(workers, queueCap int) error {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.started {
 		return ErrAlreadyRunning
 	}
-	if workers < 1 {
+	if workers < 2 {
 		return ErrInvalidWorkers
 	}
 	if queueCap < 1 {
@@ -103,6 +106,8 @@ func (s *Store) Submit(id int) error {
 }
 
 func (s *Store) Stop() {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
 	s.mu.Lock()
 	p := s.pool
 	s.started = false

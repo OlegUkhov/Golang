@@ -63,7 +63,11 @@ func (t *Task) transition(to Status) error {
 
 func (t *Task) snapshot() *Task {
 	t.mu.Lock()
-	cp := &Task{ID: t.ID, Input: t.Input, Status: t.Status, Result: t.Result}
-	t.mu.Unlock()
+	defer t.mu.Unlock()
+	cp := &Task{ID: t.ID, Input: t.Input, Status: t.Status}
+	if t.Result != nil {
+		result := *t.Result
+		cp.Result = &result
+	}
 	return cp
 }
