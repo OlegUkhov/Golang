@@ -1,16 +1,23 @@
 package main
 
+import "sync"
+
 type Status int
 
-const StatusPending Status = 1
-const StatusProcessing Status = 2
-const StatusCompleted Status = 3
-const StatusFailed Status = 4
+const (
+	StatusPending    Status = 1
+	StatusQueued     Status = 2
+	StatusProcessing Status = 3
+	StatusCompleted  Status = 4
+	StatusFailed     Status = 5
+)
 
 func (s Status) String() string {
 	switch s {
 	case StatusPending:
 		return "pending"
+	case StatusQueued:
+		return "queued"
 	case StatusProcessing:
 		return "processing"
 	case StatusCompleted:
@@ -29,25 +36,34 @@ type Result struct {
 }
 
 type Task struct {
+	mu     sync.Mutex
 	ID     int
 	Input  string
 	Status Status
-	Result *Result // nil means that there is no result
+	Result *Result
 }
 
 var allowedTransitions = map[Status][]Status{
-	StatusPending:    {StatusProcessing},
+	StatusPending:    {StatusQueued, StatusProcessing},
+	StatusQueued:     {StatusProcessing},
 	StatusProcessing: {StatusCompleted, StatusFailed},
 }
 
-// from which status to which we can transit
-
 func (t *Task) transition(to Status) error {
-	for _, a := range allowedTransitions[t.Status] {
-		if a == to {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, allowed := range allowedTransitions[t.Status] {
+		if allowed == to {
 			t.Status = to
 			return nil
 		}
 	}
 	return ErrInvalidTransition
+}
+
+func (t *Task) snapshot() *Task {
+	t.mu.Lock()
+	cp := &Task{ID: t.ID, Input: t.Input, Status: t.Status, Result: t.Result}
+	t.mu.Unlock()
+	return cp
 }

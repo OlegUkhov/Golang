@@ -4,40 +4,53 @@ import "fmt"
 
 func main() {
 	store := NewStore(TextAnalyzer{})
-	// create new store with structure that has method Process()
-
-	t1, err := store.Create("Hello Go world")
-	// t1 is pointer to new task, *Task
-
-	if err != nil {
-		fmt.Println("create error:", err)
-		return
-	}
-	t2, err := store.Create("Привет мир")
-	if err != nil {
-		fmt.Println("create error:", err)
+	if err := store.Start(3, 10); err != nil {
+		fmt.Println("start error:", err)
 		return
 	}
 
-	if err := store.Process(t1.ID); err != nil {
-		fmt.Println("process error:", err)
-		return
+	texts := []string{
+		"Hello Go world",
+		"Привет мир",
+		"one\ntwo\nthree",
+		"a b c d e",
+		"foo bar baz",
+		"go language",
+		"concurrent processing",
 	}
-	if err := store.Process(t2.ID); err != nil {
-		fmt.Println("process error:", err)
-		return
+
+	var ids []int
+	for _, text := range texts {
+		task, err := store.Create(text)
+		if err != nil {
+			fmt.Println("create error:", err)
+			continue
+		}
+		if err := store.Submit(task.ID); err != nil {
+			fmt.Println("submit error:", err)
+			continue
+		}
+		ids = append(ids, task.ID)
 	}
 
-	fmt.Println(t1.ID, t1.Status, *t1.Result)
-	fmt.Println(t2.ID, t2.Status, *t2.Result)
+	store.Stop()
 
-	_, err = store.Create("   ")
-	fmt.Println("empty input:", err)
-	//no return here because it is demonstration of errors
+	for _, id := range ids {
+		task, err := store.Get(id)
+		if err != nil {
+			fmt.Println("get error:", err)
+			continue
+		}
+		fmt.Printf("id=%d status=%s result=%+v\n", task.ID, task.Status, task.Result)
+	}
 
-	err = store.Process(t1.ID)
-	fmt.Println("process twice:", err)
+	if len(ids) > 0 {
+		if err := store.Submit(ids[0]); err != nil {
+			fmt.Println("submit after stop:", err)
+		}
+	}
 
-	_, err = store.Get(999)
-	fmt.Println("unknown id:", err)
+	if _, err := store.Create("   "); err != nil {
+		fmt.Println("empty input:", err)
+	}
 }

@@ -1,18 +1,28 @@
 package main
 
+import "sync"
+
 type Store struct {
-	tasks map[int]*Task
-	// pointer to change status
+	mu        sync.RWMutex
+	tasks     map[int]*Task
 	nextID    int
-	processor Processor // stores the TextAnalyzer{}
+	processor Processor
+	pool      *Pool
+	started   bool
 }
 
 func NewStore(p Processor) *Store {
 	return &Store{
 		tasks:     make(map[int]*Task),
-		nextID:    0,
 		processor: p,
 	}
+}
+
+func (s *Store) getTask(id int) *Task {
+	s.mu.RLock()
+	t := s.tasks[id]
+	s.mu.RUnlock()
+	return t
 }
 
 func (s *Store) Create(input string) (*Task, error) {
@@ -20,42 +30,84 @@ func (s *Store) Create(input string) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.nextID++
+	s.mu.Lock()
+	s.nextID = s.nextID + 1
 	t := &Task{ID: s.nextID, Input: input, Status: StatusPending}
 	s.tasks[t.ID] = t
+	s.mu.Unlock()
 	return t, nil
 }
 
 func (s *Store) Get(id int) (*Task, error) {
-	t, ok := s.tasks[id] // does this entry exists
+	s.mu.RLock()
+	t, ok := s.tasks[id]
+	s.mu.RUnlock()
 	if !ok {
-		return nil, ErrNotFound // to compare with errors.Is(err, ErrNotFound)
+		return nil, ErrNotFound
 	}
-	return t, nil
+	return t.snapshot(), nil
 }
 
 func (s *Store) Process(id int) error {
-	t, err := s.Get(id)
-	if err != nil {
+	t := s.getTask(id)
+	if t == nil {
+		return ErrNotFound
+	}
+	if err := t.transition(StatusProcessing); err != nil {
 		return err
 	}
-	err = t.transition(StatusProcessing)
-	if err != nil {
-		return err
-	}
-	res, err := s.processor.Process(t.Input)
-	// s is Store that has a field processor in which stores another value
-	// TextAnalyzer{} that has the Process method
+	t.mu.Lock()
+	input := t.Input
+	t.mu.Unlock()
 
+	res, err := s.processor.Process(input)
+
+	t.mu.Lock()
 	if err != nil {
-		if terr := t.transition(StatusFailed); terr != nil {
-			return terr
-		}
+		t.mu.Unlock()
+		t.transition(StatusFailed)
 		return err
 	}
 	t.Result = &res
-	// res is the calculated Result{}
-	//it is added to the task
+	t.mu.Unlock()
+	t.transition(StatusCompleted)
+	return nil
+}
 
-	return t.transition(StatusCompleted)
+func (s *Store) Start(workers, queueCap int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.started {
+		return ErrAlreadyRunning
+	}
+	if workers < 1 {
+		return ErrInvalidWorkers
+	}
+	if queueCap < 1 {
+		return ErrInvalidQueue
+	}
+	s.pool = NewPool(s, s.processor, workers, queueCap)
+	s.pool.Start()
+	s.started = true
+	return nil
+}
+
+func (s *Store) Submit(id int) error {
+	s.mu.RLock()
+	p := s.pool
+	s.mu.RUnlock()
+	if p == nil {
+		return ErrNotRunning
+	}
+	return p.submit(id)
+}
+
+func (s *Store) Stop() {
+	s.mu.Lock()
+	p := s.pool
+	s.started = false
+	s.mu.Unlock()
+	if p != nil {
+		p.Stop()
+	}
 }
