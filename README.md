@@ -74,35 +74,4 @@ gofmt -l .
 go vet ./...
 ```
 
-Concurrency architecture (text)
-
-                 Create -> Store (map of tasks, RWMutex)
-                                  |
-                              Submit(id)
-                                  |
-                                  v
-                          +------------------+
-                          | bounded channel |  (capacity = queueCap)
-                          |   task ids      |
-                          +------------------+
-                                  |
-                +-----------------+----+-----------------+
-                |                      |                  |
-                v                      v                  v
-           Worker 1               Worker 2           Worker 3
-        (range queue)          (range queue)       (range queue)
-                |                      |                  |
-                v                      v                  v
-          process(task)          process(task)      process(task)
-          - transition           - transition        - transition
-            queued->processing     ...                 ...
-          - analyze text         - analyze text      - analyze text
-          - write result         - write result      - write result
-          - transition           - transition        - transition
-            processing->completed  ...                ...
-                |                      |                  |
-                +-----------------+----+------------------+
-                                  v
-                          Tasks updated in Store
-
 Shutdown: Stop() -> closed=true -> close(queue) -> workers finish accepted tasks -> wg.Wait() returns.
