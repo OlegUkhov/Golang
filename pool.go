@@ -1,17 +1,18 @@
 package main
-
+//queue, workers, task receiving and work ending
 import "sync"
 
-type Pool struct {
+type Pool struct { // object that manages group of workers and common queue
 	mu        sync.Mutex
 	store     *Store
 	processor Processor
-	queue     chan int
+	queue     chan int // bypasses task ids
 	workers   int
 	wg        sync.WaitGroup
 	closed    bool
 }
 
+// newpool to create Pool object for work
 func NewPool(store *Store, processor Processor, workers, queueCap int) *Pool {
 	return &Pool{
 		store:     store,
@@ -21,21 +22,22 @@ func NewPool(store *Store, processor Processor, workers, queueCap int) *Pool {
 	}
 }
 
-func (p *Pool) Start() {
-	p.wg.Add(p.workers)
+func (p *Pool) Start() { // just start goroutines here 
+	p.wg.Add(p.workers) //wg counts workers
 	for i := 0; i < p.workers; i++ {
 		go p.worker()
 	}
 }
 
-func (p *Pool) worker() {
+func (p *Pool) worker() { // async tasks execution
 	defer p.wg.Done()
-	for id := range p.queue {
+	for id := range p.queue { //loop until closing or emptiness
 		p.process(id)
 	}
 }
 
 func (p *Pool) process(id int) {
+	// processed in working goroutine
 	t := p.store.getTask(id)
 	if t == nil {
 		return
@@ -60,6 +62,7 @@ func (p *Pool) process(id int) {
 	t.mu.Unlock()
 }
 
+// to safely accept task to the queue of the pool
 func (p *Pool) submit(id int) error {
 	t := p.store.getTask(id)
 	if t == nil {
@@ -77,7 +80,7 @@ func (p *Pool) submit(id int) error {
 		return ErrInvalidTransition
 	}
 	select {
-	case p.queue <- id:
+	case p.queue <- id: //sending
 		t.Status = StatusQueued
 		t.mu.Unlock()
 		p.mu.Unlock()
@@ -89,7 +92,7 @@ func (p *Pool) submit(id int) error {
 	}
 }
 
-func (p *Pool) Stop() {
+func (p *Pool) Stop() { // stops queue
 	p.mu.Lock()
 	if !p.closed {
 		p.closed = true

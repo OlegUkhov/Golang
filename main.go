@@ -20,13 +20,13 @@ func main() {
 	}
 
 	var ids []int
-	for _, text := range texts {
+	for _, text := range texts { // create tasks from texts []
 		task, err := store.Create(text)
 		if err != nil {
 			fmt.Println("create error:", err)
 			continue
 		}
-		if err := store.Submit(task.ID); err != nil {
+		if err := store.Submit(task.ID); err != nil { // just add tasks to the queue
 			fmt.Println("submit error:", err)
 			continue
 		}
@@ -35,8 +35,8 @@ func main() {
 
 	store.Stop()
 
-	for _, id := range ids {
-		task, err := store.Get(id)
+	for _, id := range ids { // show results of processed tasks
+		task, err := store.Get(id) //get the snapshot with state after processing
 		if err != nil {
 			fmt.Println("get error:", err)
 			continue
@@ -48,9 +48,9 @@ func main() {
 		if err := store.Submit(ids[0]); err != nil {
 			fmt.Println("submit after stop:", err)
 		}
-	}
+	} // check if the submission is stopped after Stop()
 
 	if _, err := store.Create("   "); err != nil {
 		fmt.Println("empty input:", err)
-	}
+	} // check empty input
 }

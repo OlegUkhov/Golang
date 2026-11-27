@@ -1,6 +1,6 @@
 package main
 
-import "sync"
+import "sync" //task model, states, transitions, mutex and snapshot
 
 type Status int
 
@@ -61,7 +61,9 @@ func (t *Task) transition(to Status) error {
 	return ErrInvalidTransition
 }
 
-func (t *Task) snapshot() *Task {
+
+func (t *Task) snapshot() *Task { //for create and get
+	//real tasks stays inside map, copy goes outside
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	cp := &Task{ID: t.ID, Input: t.Input, Status: t.Status}

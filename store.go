@@ -1,10 +1,10 @@
 package main
-
+//task storage, create, get, sync processing, pool managing
 import "sync"
 
 type Store struct {
-	mu          sync.RWMutex
-	lifecycleMu sync.Mutex
+	mu          sync.RWMutex //secures the access to data of store
+	lifecycleMu sync.Mutex //start and stop
 	tasks       map[int]*Task
 	nextID      int
 	processor   Processor
@@ -12,7 +12,7 @@ type Store struct {
 	started     bool
 }
 
-func NewStore(p Processor) *Store {
+func NewStore(p Processor) *Store { 
 	return &Store{
 		tasks:     make(map[int]*Task),
 		processor: p,
@@ -36,10 +36,11 @@ func (s *Store) Create(input string) (*Task, error) {
 	t := &Task{ID: s.nextID, Input: input, Status: StatusPending}
 	s.tasks[t.ID] = t
 	s.mu.Unlock()
-	return t.snapshot(), nil
+	return t.snapshot(), nil // we return copy
 }
 
-func (s *Store) Get(id int) (*Task, error) {
+//Get to get state, getTask to get original pointer
+func (s *Store) Get(id int) (*Task, error) { 
 	s.mu.RLock()
 	t, ok := s.tasks[id]
 	s.mu.RUnlock()
@@ -50,6 +51,8 @@ func (s *Store) Get(id int) (*Task, error) {
 }
 
 func (s *Store) Process(id int) error {
+	// to process by direct request, and Pool.process for worker
+	//processed in calling goroutine
 	t := s.getTask(id)
 	if t == nil {
 		return ErrNotFound
@@ -95,7 +98,7 @@ func (s *Store) Start(workers, queueCap int) error {
 	return nil
 }
 
-func (s *Store) Submit(id int) error {
+func (s *Store) Submit(id int) error { // find pool and give his request
 	s.mu.RLock()
 	p := s.pool
 	s.mu.RUnlock()
@@ -105,14 +108,15 @@ func (s *Store) Submit(id int) error {
 	return p.submit(id)
 }
 
+// Stop accepting new tasks to pool
 func (s *Store) Stop() {
-	s.lifecycleMu.Lock()
+	s.lifecycleMu.Lock() //not to stop before start
 	defer s.lifecycleMu.Unlock()
 	s.mu.Lock()
 	p := s.pool
 	s.started = false
 	s.mu.Unlock()
 	if p != nil {
-		p.Stop()
+		p.Stop() //Pool.Stop()
 	}
 }
