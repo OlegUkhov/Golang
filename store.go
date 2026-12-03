@@ -1,21 +1,26 @@
 package main
-//task storage, create, get, sync processing, pool managing
-import "sync"
+
+import (
+	"sync"
+	"time"
+)
 
 type Store struct {
-	mu          sync.RWMutex //secures the access to data of store
-	lifecycleMu sync.Mutex //start and stop
-	tasks       map[int]*Task
-	nextID      int
-	processor   Processor
-	pool        *Pool
-	started     bool
+	mu             sync.RWMutex // secures the access to data of store
+	lifecycleMu    sync.Mutex   // start and stop
+	tasks          map[int]*Task
+	nextID         int
+	processor      Processor
+	pool           *Pool
+	started        bool
+	ProcessTimeout time.Duration
 }
 
-func NewStore(p Processor) *Store { 
+func NewStore(p Processor) *Store {
 	return &Store{
-		tasks:     make(map[int]*Task),
-		processor: p,
+		tasks:          make(map[int]*Task),
+		processor:      p,
+		ProcessTimeout: 3 * time.Second,
 	}
 }
 
@@ -39,8 +44,7 @@ func (s *Store) Create(input string) (*Task, error) {
 	return t.snapshot(), nil // we return copy
 }
 
-//Get to get state, getTask to get original pointer
-func (s *Store) Get(id int) (*Task, error) { 
+func (s *Store) Get(id int) (*Task, error) {
 	s.mu.RLock()
 	t, ok := s.tasks[id]
 	s.mu.RUnlock()
@@ -52,7 +56,7 @@ func (s *Store) Get(id int) (*Task, error) {
 
 func (s *Store) Process(id int) error {
 	// to process by direct request, and Pool.process for worker
-	//processed in calling goroutine
+	// processed in calling goroutine
 	t := s.getTask(id)
 	if t == nil {
 		return ErrNotFound
@@ -93,6 +97,7 @@ func (s *Store) Start(workers, queueCap int) error {
 		return ErrInvalidQueue
 	}
 	s.pool = NewPool(s, s.processor, workers, queueCap)
+	s.pool.processTimeout = s.ProcessTimeout
 	s.pool.Start()
 	s.started = true
 	return nil
@@ -110,13 +115,13 @@ func (s *Store) Submit(id int) error { // find pool and give his request
 
 // Stop accepting new tasks to pool
 func (s *Store) Stop() {
-	s.lifecycleMu.Lock() //not to stop before start
+	s.lifecycleMu.Lock() // not to stop before start
 	defer s.lifecycleMu.Unlock()
 	s.mu.Lock()
 	p := s.pool
 	s.started = false
 	s.mu.Unlock()
 	if p != nil {
-		p.Stop() //Pool.Stop()
+		p.Stop() // Pool.Stop()
 	}
 }

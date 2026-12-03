@@ -61,7 +61,6 @@ func (t *Task) transition(to Status) error {
 	return ErrInvalidTransition
 }
 
-
 func (t *Task) snapshot() *Task { //for create and get
 	//real tasks stays inside map, copy goes outside
 	t.mu.Lock()

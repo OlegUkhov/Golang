@@ -1,12 +1,17 @@
-package main 
-//processor is unchanged since the first checckpoint
+package main
+
 import (
+	"context"
 	"strings"
 	"unicode/utf8"
 )
 
 type Processor interface {
 	Process(input string) (Result, error)
+}
+
+type ContextProcessor interface {
+	ProcessCtx(ctx context.Context, input string) (Result, error)
 }
 
 func validate(input string) error {
@@ -19,8 +24,14 @@ func validate(input string) error {
 type TextAnalyzer struct{}
 
 func (TextAnalyzer) Process(input string) (Result, error) {
-	err := validate(input)
-	if err != nil {
+	return TextAnalyzer{}.ProcessCtx(context.Background(), input)
+}
+
+func (TextAnalyzer) ProcessCtx(ctx context.Context, input string) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	if err := validate(input); err != nil {
 		return Result{}, err
 	}
 	words := len(strings.Fields(input))

@@ -1,77 +1,128 @@
-SIS Project checkpoint 2
+# SIS Project — Checkpoint 3
 
-Text analyzer with concurrent task processing
+Text analyzer with concurrent task processing and an HTTP API.
 
-A Go application that analyzes text. A task takes a text as input and stores the result: number of words, runes and lines. Checkpoint 2 extends Checkpoint 1 by processing tasks concurrently with a worker pool.
+A Go application that analyzes text. A task takes a text as input and stores the
+result: number of words, runes and lines. Checkpoint 3 integrates the concurrent
+application from Checkpoint 2 with a minimal HTTP API (`net/http`), context-based
+cancellation and timeouts, graceful shutdown, and HTTP-level automated tests.
 
-Run:
-```
+## Build and run
+
+```bash
+go build ./...
 go run .
-go test ./...
-go test -race ./...
 ```
 
-Files
-- errors.go - application errors
-- task.go - task, Status, state transitions, per-task mutex
-- processor.go - processor interface, text analyzer, input validation
-- store.go - in-memory store, map of tasks, pool control (Start/Submit/Stop)
-- pool.go - bounded queue and worker pool
-- main.go - demo
-- task_test.go - Checkpoint 1 unit tests (still passing)
-- concurrency_test.go - Checkpoint 2 concurrency tests
+The server listens on `:8080`. It starts the worker pool, serves the API, and shuts
+down gracefully on `SIGINT` / `SIGTERM`.
 
-Purpose and processing logic
-Each task holds a text. The TextAnalyzer counts words (strings.Fields), runes (utf8.RuneCountInString) and lines (newline count + 1). The result is stored in the task.
+## HTTP endpoints
 
-Task creation and submission
-- Create validates the input (empty or whitespace-only text is rejected with ErrEmptyInput) and stores the task with a unique auto-incremented id. New tasks start in the Pending state.
-- Submit sends an existing task for asynchronous processing. The caller returns immediately; it does not wait for processing to finish.
+### Create task
 
-Worker pool
-- The pool is started with Start(workers, queueCap). It launches a fixed number of worker goroutines. Start requires at least 2 workers; asking for fewer returns ErrInvalidWorkers.
-- Workers loop over a shared channel-based queue, take a task id, process the task, and stay ready for the next id. They are reused; they do not terminate after a single task.
-- The number of workers is controlled by the workers argument.
-- In the provided main.go the pool is started as Start(3, 10): 3 workers and a queue capacity of 10.
+```http
+POST /tasks
+Content-Type: application/json
 
-Bounded task queue
-- The queue is a buffered channel of task ids with a clearly defined finite capacity (queueCap).
-- Tasks enter the queue (Submit) before a worker processes them.
-- What happens when the queue is full: Submit uses a non-blocking send (select with default). If the queue is full, Submit returns ErrQueueFull. The task stays in the Pending state (it is never marked as processing), so the rejected submission is safe and can be retried later. The chosen behavior (reject on full) is documented here and implemented in pool.go.
+{"text":"Hello Go world"}
+```
 
-Task lifecycle and states
+Response (HTTP 202 Accepted):
+
+```json
+{"id":1,"status":"queued"}
+```
+
+Invalid or empty text, or malformed JSON, returns HTTP 400. A full queue returns
+HTTP 503. The call returns immediately; the task is processed asynchronously by the
+worker pool.
+
+### Retrieve task
+
+```http
+GET /tasks/1
+```
+
+Response (HTTP 200 OK):
+
+```json
+{"id":1,"status":"completed","result":{"words":3,"runes":14,"lines":1}}
+```
+
+A task that is still pending/queued/processing has no `result` field. A missing task
+returns HTTP 404.
+
+## How the HTTP API interacts with the worker pool
+
+`POST /tasks` validates the JSON, calls `Store.Create` to build a task in the
+`Pending` state, then `Store.Submit`. `Submit` enqueues the task id into the pool's
+bounded channel and marks the task `Queued`. It returns at once — it never waits for
+processing. A worker later takes the id, marks the task `Processing`, runs the
+`TextAnalyzer`, and marks it `Completed` (or `Failed`). `GET /tasks/{id}` only reads
+the current snapshot; it never processes anything. Handlers therefore never bypass the
+worker pool.
+
+## Cancellation and timeouts
+
+Contexts are used in three places:
+
+1. **Request lifetime.** Each handler derives
+   `context.WithTimeout(r.Context(), 5s)`. If the client disconnects
+   (`r.Context()` is canceled) or the deadline passes while reading the request,
+   the handler stops and returns HTTP 408. This context is *not* passed to task
+   processing, so an abandoned HTTP request does not cancel an already accepted task.
+2. **Task processing.** Each worker runs `ProcessCtx` under
+   `context.WithTimeout(context.Background(), ProcessTimeout)` (default 3s). If the
+   deadline expires, the task is marked `Failed`, never `Completed`, and the worker
+   goroutine returns cleanly (no leak).
+3. **Graceful shutdown.** `server.Shutdown(ctx)` is called with a 10s timeout
+   context. If the deadline expires, the error is reported and shutdown continues.
+
+`TextAnalyzer` implements both the base `Processor` (used by Checkpoint 1/2 tests) and
+the `ContextProcessor` interface. Processors that do not implement `ContextProcessor`
+are still supported; the worker simply calls the non-context `Process`.
+
+## Graceful shutdown
+
+On `SIGINT`/`SIGTERM`:
+
+1. `server.Shutdown(ctx)` stops the HTTP listener and waits for in-flight requests
+   (bounded by the context timeout).
+2. `store.Stop()` sets the pool's closed flag, closes the queue channel, and waits for
+   the worker goroutines with `sync.WaitGroup`. Workers drain already-accepted tasks
+   before terminating, so accepted tasks are not silently lost.
+
+Because every worker's processing is itself bounded by `ProcessTimeout`, `Stop` cannot
+block indefinitely. Calling `Stop` more than once is safe.
+
+## Files
+
+- `errors.go` — application errors
+- `task.go` — task, `Status`, state transitions, per-task mutex
+- `processor.go` — `Processor` / `ContextProcessor`, `TextAnalyzer`, input validation
+- `store.go` — in-memory store, pool control (`Start` / `Submit` / `Stop`)
+- `pool.go` — bounded queue and worker pool with per-task processing timeout
+- `server.go` — HTTP API, context propagation, graceful shutdown
+- `main.go` — wiring and signal handling
+- `task_test.go` — Checkpoint 1 unit tests
+- `concurrency_test.go` — Checkpoint 2 concurrency tests
+- `http_test.go` — Checkpoint 3 HTTP, context, timeout and shutdown tests
+
+## Task lifecycle
+
+```
 pending -> queued -> processing -> completed
                                 -> failed
-
-Allowed transitions:
-- pending -> queued (on Submit)
-- pending -> processing (on direct synchronous Process)
-- queued -> processing (worker starts)
-- processing -> completed (success)
-- processing -> failed (processing error)
-
-Submitting a task that is not Pending (already queued, processing, completed or failed) returns ErrInvalidTransition. This prevents the same task from being processed twice and prevents duplicate concurrent processing.
-
-Synchronization and shared state
-- The task map in Store is protected by sync.RWMutex (Create, Get, lookup).
-- Each Task has its own sync.Mutex protecting its mutable fields (Status, Result). This matters because, while a worker writes a task, another goroutine may read it through Get; the mutex keeps those accesses consistent. Protecting the map does not by itself protect the fields of the tasks inside it.
-- Locks are not held during the actual text analysis. The worker takes the task id from the queue, performs the (cheap) analysis without holding any lock, then locks the task only to write the result and change the state. This avoids long critical sections.
-- Submit holds the task mutex while checking the state and enqueuing, so two concurrent submissions of the same task cannot both enter the queue.
-
-Worker startup and shutdown
-- Start launches the workers and the pool becomes active.
-- Stop sets a closed flag, closes the queue channel, and waits for all workers with sync.WaitGroup. Closing the queue is the pool's responsibility; workers never send on a closed channel, so shutdown cannot panic.
-- Because the queue is drained by the ranging workers, tasks that were already accepted are processed to completion; they are not silently lost.
-- Calling Stop more than once is safe (idempotent no-op after the first call).
-- After Stop, Submit returns ErrShutdown; new tasks are not accepted.
-
-Running the application and tests
 ```
-go run .
+
+## Run tests
+
+```bash
 go test ./...
 go test -race ./...
 gofmt -l .
 go vet ./...
 ```
 
-Shutdown: Stop() -> closed=true -> close(queue) -> workers finish accepted tasks -> wg.Wait() returns.
+All four commands must complete with no output / no failures.
